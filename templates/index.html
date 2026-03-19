@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Interview & Skill Gap Agent</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="hero">
+        <div>
+          <h1>AI Interview &amp; Skill Gap Agent</h1>
+          <p class="subtitle">
+            Paste a resume, specify a role, and get questions, gaps, and model answers in seconds.
+          </p>
+          {% if warning %}
+          <p class="warning">{{ warning }}</p>
+          {% endif %}
+        </div>
+      </header>
+
+      <section class="grid">
+        <article class="card">
+          <h2>Candidate & Role</h2>
+          <p class="helper">Enter the job role, upload resume, and click analyze.</p>
+          <form id="agent-form">
+            <label>
+              Job role
+              <input
+                type="text"
+                id="job_role"
+                name="job_role"
+                placeholder="e.g. Backend Python Developer (FastAPI, Postgres, Docker)"
+                required
+              />
+            </label>
+            <label>
+              Upload resume (PDF or DOCX)
+              <input type="file" id="resume_file" name="resume_file" accept=".pdf,.docx" />
+            </label>
+            <label>
+              Resume text
+              <textarea
+                id="resume_text"
+                name="resume_text"
+                rows="10"
+                placeholder="Paste the candidate resume here..."
+              ></textarea>
+            </label>
+            <button type="submit" id="submit-btn" class="primary">Analyze Resume</button>
+            <span id="status" class="status"></span>
+            <p id="fallback-warning" class="warning" style="display:none;">⚠️ Using fallback output (model may not have returned strict JSON)</p>
+          </form>
+        </article>
+
+        <article class="card results">
+          <h2>Results</h2>
+          <div class="match-header">
+            <div>
+              <strong>Skill match:</strong>
+              <span id="match_score">--</span>
+            </div>
+            <div id="skill_match_tags" class="tags"></div>
+          </div>
+          <details open>
+            <summary>Agent reasoning</summary>
+            <p id="reasoning"></p>
+          </details>
+
+          <details>
+            <summary>Extracted resume preview (upload only)</summary>
+            <pre id="resume_preview" class="preview"></pre>
+          </details>
+
+          <details>
+            <summary>Interview questions</summary>
+            <ol id="questions"></ol>
+          </details>
+
+          <details>
+            <summary>Skill gaps</summary>
+            <div class="tags" id="missing_skills_tags"></div>
+            <ul id="skill_gaps"></ul>
+          </details>
+
+          <details>
+            <summary>Suggested learning topics</summary>
+            <ul id="learning_topics"></ul>
+          </details>
+
+          <details>
+            <summary>Mock interview answers</summary>
+            <div id="mock_answers"></div>
+          </details>
+        </article>
+      </section>
+    </main>
+
+    <script>
+      const form = document.getElementById("agent-form");
+      const statusEl = document.getElementById("status");
+      const submitBtn = document.getElementById("submit-btn");
+
+      const reasoningEl = document.getElementById("reasoning");
+      const resumePreviewEl = document.getElementById("resume_preview");
+      const questionsEl = document.getElementById("questions");
+      const gapsEl = document.getElementById("skill_gaps");
+      const topicsEl = document.getElementById("learning_topics");
+      const mockEl = document.getElementById("mock_answers");
+      const fallbackWarningEl = document.getElementById("fallback-warning");
+      const matchScoreEl = document.getElementById("match_score");
+      const skillMatchTagsEl = document.getElementById("skill_match_tags");
+      const missingSkillsTagsEl = document.getElementById("missing_skills_tags");
+
+      function clearResults() {
+        reasoningEl.textContent = "";
+        resumePreviewEl.textContent = "";
+        questionsEl.innerHTML = "";
+        gapsEl.innerHTML = "";
+        topicsEl.innerHTML = "";
+        mockEl.innerHTML = "";
+        matchScoreEl.textContent = "--";
+        skillMatchTagsEl.innerHTML = "";
+        missingSkillsTagsEl.innerHTML = "";
+      }
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearResults();
+        statusEl.textContent = "Thinking...";
+        submitBtn.disabled = true;
+
+        const job_role = document.getElementById("job_role").value.trim();
+        const resume_text = document.getElementById("resume_text").value.trim();
+        const resume_file = document.getElementById("resume_file").files[0];
+
+        try {
+          let response;
+          if (resume_file) {
+            const fd = new FormData();
+            fd.append("job_role", job_role);
+            fd.append("resume_file", resume_file);
+            response = await fetch("/api/analyze-upload", { method: "POST", body: fd });
+          } else {
+            if (!resume_text) {
+              throw new Error("Paste resume text or upload a PDF/DOCX file.");
+            }
+            response = await fetch("/api/analyze", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ job_role, resume_text }),
+            });
+          }
+
+          if (!response.ok) {
+            const err = await response.json().catch(() => ({}));
+            throw new Error(err.detail || "Request failed");
+          }
+
+          const data = await response.json();
+
+          reasoningEl.textContent = data.reasoning || "No reasoning returned.";
+          resumePreviewEl.textContent = data.resume_text_preview || "";
+          fallbackWarningEl.style.display = data.fallback_used ? "block" : "none";
+
+          (data.interview_questions || []).forEach((q) => {
+            const li = document.createElement("li");
+            li.textContent = q;
+            questionsEl.appendChild(li);
+          });
+
+          (data.skill_gaps || []).forEach((g) => {
+            const li = document.createElement("li");
+            li.textContent = g;
+            gapsEl.appendChild(li);
+          });
+
+          (data.suggested_learning_topics || []).forEach((t) => {
+            const li = document.createElement("li");
+            li.textContent = t;
+            topicsEl.appendChild(li);
+          });
+
+          (data.mock_interview_answers || []).forEach((qa, idx) => {
+            const block = document.createElement("section");
+            block.className = "qa-block";
+            const h3 = document.createElement("h3");
+            h3.textContent = `Q${idx + 1}. ${qa.question}`;
+            const p = document.createElement("p");
+            p.textContent = qa.answer;
+            block.appendChild(h3);
+            block.appendChild(p);
+            mockEl.appendChild(block);
+          });
+
+          statusEl.textContent = "Done.";
+
+          matchScoreEl.textContent = `${data.skill_match_score ?? 0}%`;
+          if (Array.isArray(data.matched_skills)) {
+            skillMatchTagsEl.innerHTML = "";
+            data.matched_skills.forEach((skill) => {
+              const tag = document.createElement("span");
+              tag.className = "pill positive";
+              tag.textContent = skill;
+              skillMatchTagsEl.appendChild(tag);
+            });
+          }
+
+          if (Array.isArray(data.missing_skills)) {
+            missingSkillsTagsEl.innerHTML = "";
+            data.missing_skills.forEach((skill) => {
+              const tag = document.createElement("span");
+              tag.className = "pill negative";
+              tag.textContent = skill;
+              missingSkillsTagsEl.appendChild(tag);
+            });
+          }
+
+          fallbackWarningEl.style.display = data.fallback_used ? "block" : "none";
+        } catch (err) {
+          console.error(err);
+          statusEl.textContent = "Error: " + err.message;
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
+

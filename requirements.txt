@@ -1,0 +1,8 @@
+python-dotenv
+fastapi
+uvicorn
+jinja2
+pypdf
+python-docx
+python-multipart
+google-generativeai
